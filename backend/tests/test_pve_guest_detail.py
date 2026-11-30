@@ -298,3 +298,20 @@ def test_rollback_of_panel_container_is_blocked(guest_env):
     )
     assert resp.status_code == 400
     assert "Protection" in resp.json()["detail"]
+
+
+def test_rrd_series_are_downsampled_for_pve9_minute_resolution():
+    from app.services.pve_client import RRD_MAX_POINTS, _downsample_rrd
+
+    points = [
+        {"t": 1000 + i * 60, "cpu_pct": float(i % 10), "mem_used_bytes": 100, "mem_total_bytes": 200,
+         "mem_pct": 50.0, "netin_bps": None, "netout_bps": 1.0, "diskread_bps": None, "diskwrite_bps": None}
+        for i in range(1440)
+    ]
+    reduced = _downsample_rrd(points)
+    assert len(reduced) <= RRD_MAX_POINTS
+    assert reduced[-1]["t"] == points[-1]["t"]
+    assert reduced[0]["cpu_pct"] == 2.5  # moyenne de 0..5 (seaux de 6 points)
+    assert reduced[0]["netin_bps"] is None
+    assert reduced[0]["mem_used_bytes"] == 100
+    assert _downsample_rrd(points[:10]) == points[:10]

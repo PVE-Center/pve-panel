@@ -265,6 +265,32 @@ def _normalize_rrd_point(entry: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+RRD_MAX_POINTS = 240
+
+
+def _downsample_rrd(points: list[dict[str, Any]], max_points: int = RRD_MAX_POINTS) -> list[dict[str, Any]]:
+    """Average consecutive samples so a series never exceeds `max_points` (PVE 9 returns 1-minute RRD rows)."""
+    if len(points) <= max_points:
+        return points
+    bucket_size = -(-len(points) // max_points)  # division entière arrondie au supérieur
+    out: list[dict[str, Any]] = []
+    for start in range(0, len(points), bucket_size):
+        bucket = points[start : start + bucket_size]
+        merged: dict[str, Any] = {"t": bucket[-1]["t"]}
+        for key in bucket[0]:
+            if key == "t":
+                continue
+            values = [pt[key] for pt in bucket if pt.get(key) is not None]
+            if not values:
+                merged[key] = None
+            elif key in ("mem_used_bytes", "mem_total_bytes"):
+                merged[key] = int(sum(values) / len(values))
+            else:
+                merged[key] = round(sum(values) / len(values), 2)
+        out.append(merged)
+    return out
+
+
 def _merge_cluster_rrd(series: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Merge per-node RRD series sharing timestamps: average CPU/RAM %, sum memory and network rates."""
     buckets: dict[int, list[dict[str, Any]]] = {}
@@ -1089,7 +1115,7 @@ class ProxmoxClient:
         if not isinstance(raw, list):
             return []
         points = [_normalize_rrd_point(e) for e in raw if isinstance(e, dict)]
-        return [p for p in points if p is not None]
+        return _downsample_rrd([p for p in points if p is not None])
 
     async def get_node_rrd(self, node: str | None = None, timeframe: str = "day") -> dict[str, Any]:
         """Return CPU/RAM/network history for one node, or merged across online nodes for `*`/`all`."""
@@ -1164,9 +1190,9 @@ class ProxmoxClient:
         interfaces = [i for i in iface_raw if isinstance(i, dict)] if isinstance(iface_raw, list) else []
         cfg = _build_guest_config_summary(vm_type, config, interfaces)
 
-        rrd_points = [
+        rrd_points = _downsample_rrd([
             p for p in (_normalize_rrd_point(e) for e in rrd_raw if isinstance(e, dict)) if p is not None
-        ] if isinstance(rrd_raw, list) else []
+        ]) if isinstance(rrd_raw, list) else []
 
         snapshots: list[dict[str, Any]] = []
         if isinstance(snap_raw, list):
