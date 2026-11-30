@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hmac
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -66,6 +66,9 @@ class CustomServiceCreatePayload(BaseModel):
     verify_ssl: bool = False
     webhook_ttl_seconds: int = Field(default=300, ge=10, le=86400)
     alert_policy: AlertPolicyConfig = Field(default_factory=AlertPolicyConfig)
+    guest_vmid: int | None = Field(default=None, ge=0, le=999_999_999)
+    guest_type: Literal["lxc", "qemu"] | None = None
+    guest_node: str = ""
 
 
 class CustomServiceUpdatePayload(BaseModel):
@@ -94,6 +97,9 @@ class CustomServiceUpdatePayload(BaseModel):
     verify_ssl: bool | None = None
     webhook_ttl_seconds: int | None = Field(default=None, ge=10, le=86400)
     alert_policy: AlertPolicyConfig | None = None
+    guest_vmid: int | None = Field(default=None, ge=0, le=999_999_999)
+    guest_type: Literal["lxc", "qemu"] | None = None
+    guest_node: str | None = None
 
 
 class ReorderServicesPayload(BaseModel):
@@ -250,6 +256,9 @@ async def update_custom_service(
 
     incoming_token = patch.pop("auth_token", None)
     merged.update({k: v for k, v in patch.items() if v is not None})
+    if "guest_vmid" in patch and not patch["guest_vmid"]:
+        # Lien vers le LXC/VM explicitement retiré
+        merged.update({"guest_vmid": None, "guest_type": None, "guest_node": ""})
     if incoming_token is not None and not is_masked_or_empty(incoming_token):
         merged["auth_token"] = incoming_token
 

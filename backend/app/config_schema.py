@@ -371,6 +371,28 @@ class CustomServiceConfig(BaseModel):
     verify_ssl: bool = False
     webhook_ttl_seconds: int = Field(default=300, ge=10, le=86400)
     alert_policy: AlertPolicyConfig = Field(default_factory=AlertPolicyConfig)
+    guest_vmid: int | None = Field(default=None, ge=0, le=999_999_999)
+    guest_type: Literal["lxc", "qemu"] | None = None
+    guest_node: str = ""
+
+    @field_validator("guest_vmid", mode="before")
+    @classmethod
+    def _zero_vmid_means_no_link(cls, value: Any) -> Any:
+        # Les clients Apple encodent « pas de lien » par 0 (le JSON natif omet les nil).
+        if value in (0, "0", "", None):
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _normalize_guest_link(self) -> "CustomServiceConfig":
+        """A service may point at the Proxmox LXC/VM hosting it (restart, console, guest sheet)."""
+        if self.guest_vmid is None:
+            self.guest_type = None
+            self.guest_node = ""
+        else:
+            self.guest_type = self.guest_type or "lxc"
+            self.guest_node = (self.guest_node or "").strip()
+        return self
 
     @field_validator("id", "name", "category", "icon", "host", "url", "health_url", "internal_url", "auth_header_name", "json_metric_path", mode="before")
     @classmethod
@@ -395,12 +417,29 @@ class CategoryServiceConfig(BaseModel):
     ping_url: str = ""
     icon: str = "Server"
     widget: str | None = None
+    guest_vmid: int | None = Field(default=None, ge=0, le=999_999_999)
+    guest_type: Literal["lxc", "qemu"] | None = None
+    guest_node: str = ""
+
+    @field_validator("guest_vmid", mode="before")
+    @classmethod
+    def _zero_vmid_means_no_link(cls, value: Any) -> Any:
+        # Les clients Apple encodent « pas de lien » par 0 (le JSON natif omet les nil).
+        if value in (0, "0", "", None):
+            return None
+        return value
 
     @model_validator(mode="after")
     def _ensure_id(self) -> "CategoryServiceConfig":
         if not self.id.strip():
             slug = re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
             self.id = slug or str(uuid4())[:8]
+        if self.guest_vmid is None:
+            self.guest_type = None
+            self.guest_node = ""
+        else:
+            self.guest_type = self.guest_type or "lxc"
+            self.guest_node = (self.guest_node or "").strip()
         return self
 
     @field_validator("widget", mode="before")

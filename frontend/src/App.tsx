@@ -836,6 +836,8 @@ export function App() {
                     onDeleteCustom={handleDeleteCustomService}
                     onMoveCustom={handleMoveCustomService}
                     onTestCustom={handleTestCustomService}
+                    guests={pveOverview?.resources ?? []}
+                    onGuestAction={(guest, action) => setPendingAction({ resource: guest, action })}
                   />
                 );
               })}
@@ -863,6 +865,8 @@ export function App() {
                     onDeleteCustom={handleDeleteCustomService}
                     onMoveCustom={handleMoveCustomService}
                     onTestCustom={handleTestCustomService}
+                    guests={pveOverview?.resources ?? []}
+                    onGuestAction={(guest, action) => setPendingAction({ resource: guest, action })}
                   />
                 );
               })}
@@ -1120,6 +1124,7 @@ export function App() {
         open={customServiceModalState.open}
         service={customServiceModalState.service}
         existingCategories={existingCategoryNames}
+        guests={pveOverview?.resources ?? []}
         onClose={() => setCustomServiceModalState({ open: false, service: null })}
         onSaved={(message) => {
           setCustomServiceModalState({ open: false, service: null });
@@ -1134,6 +1139,7 @@ export function App() {
         service={categoryServiceModalState.service}
         categoryName={categoryServiceModalState.categoryName}
         existingCategories={existingCategoryNames}
+        guests={pveOverview?.resources ?? []}
         onClose={() =>
           setCategoryServiceModalState({ open: false, service: null, categoryName: '' })
         }

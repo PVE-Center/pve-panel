@@ -109,6 +109,9 @@ Supported event types: `config_reloaded`, `service_status_changed`, `alert_trigg
 | `POST` | `/api/custom-services/{service_id}/test` | Auth | Runs live dry-run probe (`http_rest`, `tcp_port`, `icmp_ping`, `json_metrics`, `webhook_ingest`) |
 | `POST` | `/api/custom-services/{service_id}/webhook` | Service Token (if configured) | Ingests heartbeat `{status?, message?, metrics?, ttl_seconds?}` (auth via `Authorization: Bearer`, custom `auth_header_name`, `x-webhook-token`, `x-api-key`, or `?token=`) |
 
+
+Custom and categorized services accept `guest_vmid`, `guest_type` (`lxc` \| `qemu`) and `guest_node` to link a service to the Proxmox guest hosting it (`guest_vmid: null` or `0` removes the link).
+
 ---
 
 ## 7. Incidents & Notifications

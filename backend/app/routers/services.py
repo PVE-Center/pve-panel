@@ -28,6 +28,12 @@ class CategoryServiceUpdatePayload(BaseModel):
     icon: str | None = None
     widget: str | None = None
     category: str | None = None
+    guest_vmid: int | None = Field(default=None, ge=0, le=999_999_999)
+    guest_type: Literal["lxc", "qemu"] | None = None
+    guest_node: str | None = None
+
+
+_GUEST_LINK_KEYS = ("guest_vmid", "guest_type", "guest_node")
 
 
 class CategoryServiceMovePayload(BaseModel):
@@ -102,6 +108,12 @@ async def update_category_service(
 
     patch = payload.model_dump(exclude_unset=True)
     target_cat_name = str(patch.pop("category", None) or current_cat_name).strip() or "Services"
+
+    if "guest_vmid" in patch and not patch["guest_vmid"]:
+        # Lien explicitement retiré : on efface aussi le type et le nœud.
+        for key in _GUEST_LINK_KEYS:
+            current_svc.pop(key, None)
+            patch.pop(key, None)
 
     for key, val in patch.items():
         if val is None:
