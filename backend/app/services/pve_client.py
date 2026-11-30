@@ -29,6 +29,35 @@ _DISK_DIR_NAME_RE = re.compile(
 )
 _IGNORED_MNT_DIRS = frozenset({"lost+found"})
 
+RrdTimeframe = Literal["hour", "day", "week", "month", "year"]
+_RRD_TIMEFRAMES: tuple[str, ...] = ("hour", "day", "week", "month", "year")
+_VALID_NODE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+SNAPSHOT_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,39}$")
+_OS_LABELS: dict[str, str] = {
+    "debian": "Debian",
+    "ubuntu": "Ubuntu",
+    "alpine": "Alpine Linux",
+    "archlinux": "Arch Linux",
+    "centos": "CentOS",
+    "fedora": "Fedora",
+    "opensuse": "openSUSE",
+    "devuan": "Devuan",
+    "gentoo": "Gentoo",
+    "nixos": "NixOS",
+    "l26": "Linux",
+    "l24": "Linux 2.4",
+    "win11": "Windows 11",
+    "win10": "Windows 10",
+    "win8": "Windows 8",
+    "win7": "Windows 7",
+    "w2k22": "Windows Server 2022",
+    "w2k19": "Windows Server 2019",
+    "other": "Autre",
+}
+_QEMU_DISK_KEYS: tuple[str, ...] = tuple(
+    f"{bus}{idx}" for bus in ("scsi", "virtio", "sata", "ide") for idx in range(0, 6)
+)
+
 
 def _normalize_subpath(raw: str) -> str:
     """Normalize a relative mount subpath while rejecting traversal segments."""
@@ -194,6 +223,255 @@ def _format_uptime(seconds: int | float) -> str:
     if hours > 0:
         return f"{hours}h {minutes}m"
     return f"{minutes}m"
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_rrd_point(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """Normalize one Proxmox RRD sample (node or guest) into a stable, client-friendly shape."""
+    ts = _as_float(entry.get("time"))
+    if ts is None:
+        return None
+    cpu = _as_float(entry.get("cpu"))
+    mem_used = _as_float(entry.get("memused", entry.get("mem")))
+    mem_total = _as_float(entry.get("memtotal", entry.get("maxmem")))
+    mem_pct = (
+        round(mem_used / mem_total * 100, 1)
+        if mem_used is not None and mem_total
+        else None
+    )
+
+    def _rate(key: str) -> float | None:
+        val = _as_float(entry.get(key))
+        return round(val, 1) if val is not None else None
+
+    return {
+        "t": int(ts),
+        "cpu_pct": round(cpu * 100, 2) if cpu is not None else None,
+        "mem_used_bytes": int(mem_used) if mem_used is not None else None,
+        "mem_total_bytes": int(mem_total) if mem_total is not None else None,
+        "mem_pct": mem_pct,
+        "netin_bps": _rate("netin"),
+        "netout_bps": _rate("netout"),
+        "diskread_bps": _rate("diskread"),
+        "diskwrite_bps": _rate("diskwrite"),
+    }
+
+
+def _merge_cluster_rrd(series: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Merge per-node RRD series sharing timestamps: average CPU/RAM %, sum memory and network rates."""
+    buckets: dict[int, list[dict[str, Any]]] = {}
+    for points in series:
+        for pt in points:
+            buckets.setdefault(pt["t"], []).append(pt)
+
+    def _avg(values: list[float | None]) -> float | None:
+        present = [v for v in values if v is not None]
+        return round(sum(present) / len(present), 2) if present else None
+
+    def _sum(values: list[float | None]) -> float | None:
+        present = [v for v in values if v is not None]
+        return round(sum(present), 1) if present else None
+
+    merged: list[dict[str, Any]] = []
+    for ts in sorted(buckets):
+        group = buckets[ts]
+        used = _sum([p["mem_used_bytes"] for p in group])
+        total = _sum([p["mem_total_bytes"] for p in group])
+        merged.append(
+            {
+                "t": ts,
+                "cpu_pct": _avg([p["cpu_pct"] for p in group]),
+                "mem_used_bytes": int(used) if used is not None else None,
+                "mem_total_bytes": int(total) if total is not None else None,
+                "mem_pct": round(used / total * 100, 1) if used is not None and total else None,
+                "netin_bps": _sum([p["netin_bps"] for p in group]),
+                "netout_bps": _sum([p["netout_bps"] for p in group]),
+                "diskread_bps": _sum([p["diskread_bps"] for p in group]),
+                "diskwrite_bps": _sum([p["diskwrite_bps"] for p in group]),
+            }
+        )
+    return merged
+
+
+def _parse_pve_kv(raw: Any) -> tuple[str, dict[str, str]]:
+    """Split a Proxmox property string (`local-lvm:vm-1-disk-0,size=8G`) into (head, key/values)."""
+    text = str(raw or "")
+    head = ""
+    pairs: dict[str, str] = {}
+    for idx, part in enumerate(p.strip() for p in text.split(",")):
+        if not part:
+            continue
+        if "=" in part:
+            key, val = part.split("=", 1)
+            pairs[key.strip()] = val.strip()
+        elif idx == 0:
+            head = part
+    return head, pairs
+
+
+def _format_pve_size(raw: str) -> str:
+    """Convert Proxmox size suffixes (`32G`, `512M`, `1T`) into French units."""
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)", (raw or "").strip().upper())
+    if not match:
+        return raw
+    number, unit = match.groups()
+    label = {"K": "Ko", "M": "Mo", "G": "Go", "T": "To", "": "o"}[unit]
+    return f"{number.rstrip('0').rstrip('.') if '.' in number else number} {label}"
+
+
+def _format_mb(value: Any) -> str:
+    mb = int(_as_float(value) or 0)
+    if mb <= 0:
+        return "—"
+    if mb >= 1024 and mb % 1024 == 0:
+        return f"{mb // 1024} Go"
+    if mb >= 1024:
+        return f"{mb / 1024:.1f} Go".replace(".", ",")
+    return f"{mb} Mo"
+
+
+def _build_guest_config_summary(
+    vm_type: str,
+    config: dict[str, Any],
+    interfaces: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Extract structured config and a French label/value summary from a guest config."""
+    cores = int(_as_float(config.get("cores")) or 0)
+    if vm_type == "qemu":
+        cores = cores * max(1, int(_as_float(config.get("sockets")) or 1)) or int(_as_float(config.get("vcpus")) or 0)
+    ostype = str(config.get("ostype") or "").strip().lower()
+    os_label = _OS_LABELS.get(ostype, ostype.capitalize() if ostype else "")
+
+    root_storage, root_size = "", ""
+    if vm_type == "lxc":
+        head, kv = _parse_pve_kv(config.get("rootfs"))
+        root_storage = head.split(":", 1)[0]
+        root_size = kv.get("size", "")
+    else:
+        for key in _QEMU_DISK_KEYS:
+            if key not in config:
+                continue
+            head, kv = _parse_pve_kv(config.get(key))
+            if kv.get("media") == "cdrom":
+                continue
+            root_storage = head.split(":", 1)[0]
+            root_size = kv.get("size", "")
+            break
+
+    mounts: list[str] = []
+    if vm_type == "lxc":
+        for idx in range(0, 32):
+            raw = config.get(f"mp{idx}")
+            if not raw:
+                continue
+            head, kv = _parse_pve_kv(raw)
+            target = kv.get("mp", "")
+            source = head.split(":", 1)[1] if ":" in head and not head.startswith("/") else head
+            mounts.append(f"{source} → {target}" if target else source)
+
+    networks: list[dict[str, str]] = []
+    runtime_ips: dict[str, str] = {}
+    for iface in interfaces:
+        name = str(iface.get("name") or "")
+        inet = str(iface.get("inet") or "")
+        if name and inet and name != "lo":
+            runtime_ips[name] = inet
+    for idx in range(0, 16):
+        raw = config.get(f"net{idx}")
+        if not raw:
+            continue
+        head, kv = _parse_pve_kv(raw)
+        name = kv.get("name") or f"net{idx}"
+        ip = runtime_ips.get(name) or kv.get("ip", "")
+        networks.append(
+            {
+                "name": name,
+                "bridge": kv.get("bridge", ""),
+                "vlan": kv.get("tag", ""),
+                "ip": "DHCP" if ip == "dhcp" else ip,
+                "firewall": kv.get("firewall", "0"),
+            }
+        )
+
+    primary_ip = next((n["ip"] for n in networks if n["ip"] and n["ip"] != "DHCP"), "")
+    if not primary_ip and runtime_ips:
+        primary_ip = next(iter(runtime_ips.values()))
+
+    devices = [
+        str(config[key])
+        for key in sorted(config)
+        if re.fullmatch(r"(hostpci|dev|usb)\d+", key)
+    ]
+
+    onboot = str(config.get("onboot", "0")) in ("1", "true")
+    startup_order = _parse_pve_kv(config.get("startup"))[1].get("order", "")
+    protection = str(config.get("protection", "0")) in ("1", "true")
+
+    if vm_type == "lxc":
+        memory_label = _format_mb(config.get("memory"))
+        swap_mb = int(_as_float(config.get("swap")) or 0)
+        if swap_mb > 0:
+            memory_label = f"{memory_label} · swap {_format_mb(swap_mb)}"
+    else:
+        memory_label = _format_mb(config.get("memory"))
+
+    summary: list[dict[str, Any]] = []
+    if cores:
+        summary.append({"label": "Processeur", "value": f"{cores} cœur{'s' if cores > 1 else ''}", "mono": False})
+    summary.append({"label": "Mémoire", "value": memory_label, "mono": False})
+    if root_size or root_storage:
+        disk_value = " · ".join(v for v in (_format_pve_size(root_size) if root_size else "", root_storage) if v)
+        summary.append({"label": "Disque racine", "value": disk_value, "mono": False})
+    for mount in mounts[:3]:
+        summary.append({"label": "Montage", "value": mount, "mono": True})
+    if primary_ip:
+        summary.append({"label": "Adresse IP", "value": primary_ip, "mono": True})
+    if networks:
+        first = networks[0]
+        parts = [first["bridge"]] if first["bridge"] else []
+        if first["vlan"]:
+            parts.append(f"VLAN {first['vlan']}")
+        if parts:
+            summary.append({"label": "Réseau", "value": " · ".join(parts), "mono": False})
+    if os_label:
+        summary.append({"label": "Système", "value": os_label, "mono": False})
+    if devices:
+        summary.append({"label": "Périphériques", "value": f"{len(devices)} en passthrough", "mono": False})
+    summary.append(
+        {
+            "label": "Démarrage auto",
+            "value": ("Oui" + (f" · ordre {startup_order}" if startup_order else "")) if onboot else "Non",
+            "mono": False,
+        }
+    )
+    summary.append({"label": "Protection", "value": "Activée" if protection else "Désactivée", "mono": False})
+
+    return {
+        "os_type": ostype,
+        "os_label": os_label,
+        "cores": cores,
+        "memory_mb": int(_as_float(config.get("memory")) or 0),
+        "swap_mb": int(_as_float(config.get("swap")) or 0),
+        "root_storage": root_storage,
+        "root_size": root_size,
+        "mounts": mounts,
+        "networks": networks,
+        "primary_ip": primary_ip,
+        "devices": devices,
+        "onboot": onboot,
+        "startup_order": startup_order,
+        "protection": protection,
+        "description": str(config.get("description") or "").strip(),
+        "summary": summary,
+    }
 
 
 class ProxmoxClient:
@@ -775,3 +1053,317 @@ class ProxmoxClient:
                 combined = "\n".join(part for part in (out_txt, err_txt) if part)
                 return exit_code == 0, combined
         return False, f"Délai dépassé ({int(timeout_sec)}s) lors de l'exécution QEMU Guest Agent."
+
+    # ------------------------------------------------------------------
+    # Historique RRD, fiche invité & snapshots
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _resolve_target_node(node: str | None) -> str:
+        """Return an explicit node name (cluster wildcards fall back to the default node)."""
+        settings = get_settings()
+        candidate = (node or "").strip()
+        if candidate in ("", "*", "all"):
+            candidate = settings.pve_node
+        if not _VALID_NODE_NAME_RE.fullmatch(candidate):
+            raise ValueError(f"Nom de nœud Proxmox invalide : {candidate!r}")
+        return candidate
+
+    @staticmethod
+    def _validate_timeframe(timeframe: str) -> str:
+        tf = (timeframe or "day").strip().lower()
+        if tf not in _RRD_TIMEFRAMES:
+            raise ValueError(f"Période RRD invalide : {timeframe!r}")
+        return tf
+
+    async def _fetch_node_rrd_points(self, node_name: str, timeframe: str) -> list[dict[str, Any]]:
+        try:
+            resp = await self._http.get(
+                f"{self._base_url(node_name)}/rrddata",
+                headers=self._headers(),
+                params={"timeframe": timeframe, "cf": "AVERAGE"},
+            )
+        except Exception:
+            return []
+        raw = self._extract_data(resp, default=[])
+        if not isinstance(raw, list):
+            return []
+        points = [_normalize_rrd_point(e) for e in raw if isinstance(e, dict)]
+        return [p for p in points if p is not None]
+
+    async def get_node_rrd(self, node: str | None = None, timeframe: str = "day") -> dict[str, Any]:
+        """Return CPU/RAM/network history for one node, or merged across online nodes for `*`/`all`."""
+        tf = self._validate_timeframe(timeframe)
+        req_node = (node or "").strip()
+        if req_node in ("*", "all"):
+            cluster_nodes = await self.list_nodes()
+            names = [n["name"] for n in cluster_nodes if n.get("online")] or [get_settings().pve_node]
+            series = await asyncio.gather(*(self._fetch_node_rrd_points(n, tf) for n in names))
+            return {"node": req_node, "nodes": names, "timeframe": tf, "points": _merge_cluster_rrd(list(series))}
+
+        target = self._resolve_target_node(req_node)
+        points = await self._fetch_node_rrd_points(target, tf)
+        return {"node": target, "nodes": [target], "timeframe": tf, "points": points}
+
+    def _console_url(self, vm_type: str, vmid: int, node: str, name: str) -> str:
+        host = get_settings().pve_host.rstrip("/")
+        if not host:
+            return ""
+        vmname = quote(name or "", safe="")
+        if vm_type == "lxc":
+            return f"{host}/?console=lxc&xtermjs=1&vmid={vmid}&vmname={vmname}&node={quote(node, safe='')}&cmd="
+        return f"{host}/?console=kvm&novnc=1&vmid={vmid}&vmname={vmname}&node={quote(node, safe='')}&resize=off&cmd="
+
+    async def get_guest_detail(
+        self,
+        vm_type: Literal["lxc", "qemu"],
+        vmid: int,
+        *,
+        node: str | None = None,
+        timeframe: str = "day",
+    ) -> dict[str, Any]:
+        """Aggregate status, config, RRD history, snapshots, backups and tasks for one LXC/VM."""
+        settings = get_settings()
+        tf = self._validate_timeframe(timeframe)
+        target = self._resolve_target_node(node)
+        node_base = self._base_url(target)
+        base = f"{node_base}/{vm_type}/{vmid}"
+        headers = self._headers()
+
+        requests = [
+            self._http.get(f"{base}/status/current", headers=headers),
+            self._http.get(f"{base}/config", headers=headers),
+            self._http.get(f"{base}/rrddata", headers=headers, params={"timeframe": tf, "cf": "AVERAGE"}),
+            self._http.get(f"{base}/snapshot", headers=headers),
+            self._http.get(f"{node_base}/tasks", headers=headers, params={"vmid": vmid, "limit": 12, "source": "all"}),
+            self._http.get(f"{node_base}/storage", headers=headers),
+        ]
+        if vm_type == "lxc":
+            requests.append(self._http.get(f"{base}/interfaces", headers=headers))
+        results = await asyncio.gather(*requests, return_exceptions=True)
+
+        status_resp = results[0]
+        if isinstance(status_resp, Exception):
+            raise RuntimeError(f"Proxmox injoignable : {status_resp}")
+        if status_resp.status_code == 404 or (
+            status_resp.status_code >= 400 and "does not exist" in status_resp.text
+        ):
+            raise LookupError(f"Invité {vm_type}/{vmid} introuvable sur le nœud {target}.")
+        status = self._extract_data(status_resp, default={})
+        if not isinstance(status, dict) or not status:
+            raise RuntimeError(f"Erreur Proxmox ({status_resp.status_code}) lors de la lecture de l'invité {vmid}.")
+
+        config = self._extract_data(results[1], default={})
+        config = config if isinstance(config, dict) else {}
+        rrd_raw = self._extract_data(results[2], default=[])
+        snap_raw = self._extract_data(results[3], default=[])
+        tasks_raw = self._extract_data(results[4], default=[])
+        storage_raw = self._extract_data(results[5], default=[])
+        iface_raw = self._extract_data(results[6], default=[]) if len(results) > 6 else []
+
+        interfaces = [i for i in iface_raw if isinstance(i, dict)] if isinstance(iface_raw, list) else []
+        cfg = _build_guest_config_summary(vm_type, config, interfaces)
+
+        rrd_points = [
+            p for p in (_normalize_rrd_point(e) for e in rrd_raw if isinstance(e, dict)) if p is not None
+        ] if isinstance(rrd_raw, list) else []
+
+        snapshots: list[dict[str, Any]] = []
+        if isinstance(snap_raw, list):
+            for snap in snap_raw:
+                if not isinstance(snap, dict) or snap.get("name") == "current":
+                    continue
+                snaptime = _as_float(snap.get("snaptime"))
+                snapshots.append(
+                    {
+                        "name": str(snap.get("name") or ""),
+                        "description": str(snap.get("description") or "").strip(),
+                        "snaptime": int(snaptime) if snaptime is not None else None,
+                        "vmstate": bool(snap.get("vmstate")),
+                        "parent": str(snap.get("parent") or ""),
+                    }
+                )
+        snapshots.sort(key=lambda s: s["snaptime"] or 0, reverse=True)
+
+        tasks: list[dict[str, Any]] = []
+        if isinstance(tasks_raw, list):
+            for task in tasks_raw[:12]:
+                if not isinstance(task, dict):
+                    continue
+                start = int(_as_float(task.get("starttime")) or 0)
+                end = int(_as_float(task.get("endtime")) or 0)
+                tasks.append(
+                    {
+                        "upid": str(task.get("upid") or ""),
+                        "type": str(task.get("type") or ""),
+                        "status": str(task.get("status") or ("running" if not end else "")),
+                        "user": str(task.get("user") or ""),
+                        "starttime": start,
+                        "endtime": end,
+                        "duration_sec": (end - start) if end and start else None,
+                    }
+                )
+
+        backup_storages = [
+            str(st.get("storage"))
+            for st in (storage_raw if isinstance(storage_raw, list) else [])
+            if isinstance(st, dict)
+            and st.get("storage")
+            and "backup" in str(st.get("content") or "")
+            and st.get("active", 1)
+        ]
+        backups: list[dict[str, Any]] = []
+        if backup_storages:
+            content_results = await asyncio.gather(
+                *(
+                    self._http.get(
+                        f"{node_base}/storage/{quote(name, safe='')}/content",
+                        headers=headers,
+                        params={"content": "backup", "vmid": vmid},
+                    )
+                    for name in backup_storages
+                ),
+                return_exceptions=True,
+            )
+            for name, res in zip(backup_storages, content_results):
+                entries = self._extract_data(res, default=[])
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    if entry.get("vmid") is not None and int(_as_float(entry.get("vmid")) or -1) != vmid:
+                        continue
+                    verification = entry.get("verification")
+                    backups.append(
+                        {
+                            "volid": str(entry.get("volid") or ""),
+                            "storage": name,
+                            "ctime": int(_as_float(entry.get("ctime")) or 0),
+                            "size_bytes": int(_as_float(entry.get("size")) or 0),
+                            "notes": str(entry.get("notes") or "").strip(),
+                            "protected": bool(entry.get("protected")),
+                            "verified": (
+                                str(verification.get("state")) == "ok"
+                                if isinstance(verification, dict)
+                                else None
+                            ),
+                        }
+                    )
+        backups.sort(key=lambda b: b["ctime"], reverse=True)
+
+        uptime = int(_as_float(status.get("uptime")) or 0)
+        mem = int(_as_float(status.get("mem")) or 0)
+        maxmem = int(_as_float(status.get("maxmem")) or 0)
+        name = str(status.get("name") or config.get("hostname") or config.get("name") or f"{vm_type}-{vmid}")
+        raw_tags = str(status.get("tags") or config.get("tags") or "")
+
+        return {
+            "vmid": vmid,
+            "type": vm_type,
+            "node": target,
+            "name": name,
+            "status": str(status.get("status") or "unknown"),
+            "cpu_pct": round((_as_float(status.get("cpu")) or 0.0) * 100, 1),
+            "cpus": int(_as_float(status.get("cpus")) or cfg["cores"] or 0),
+            "mem_used_bytes": mem,
+            "mem_total_bytes": maxmem,
+            "mem_pct": round(mem / maxmem * 100, 1) if maxmem else 0.0,
+            "disk_used_bytes": int(_as_float(status.get("disk")) or 0),
+            "disk_total_bytes": int(_as_float(status.get("maxdisk")) or 0),
+            "netin_bytes": int(_as_float(status.get("netin")) or 0),
+            "netout_bytes": int(_as_float(status.get("netout")) or 0),
+            "uptime_seconds": uptime,
+            "uptime_human": _format_uptime(uptime) if uptime > 0 else "—",
+            "tags": [t.strip() for t in re.split(r"[;,]", raw_tags) if t.strip()],
+            "is_self": vmid == settings.panel_self_vmid,
+            "config": cfg,
+            "rrd": {"timeframe": tf, "points": rrd_points},
+            "snapshots": snapshots,
+            "backups": backups[:20],
+            "backup_storages": backup_storages,
+            "tasks": tasks,
+            "console_url": self._console_url(vm_type, vmid, target, name),
+        }
+
+    async def create_snapshot(
+        self,
+        vm_type: Literal["lxc", "qemu"],
+        vmid: int,
+        name: str,
+        *,
+        description: str = "",
+        vmstate: bool = False,
+        node: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a snapshot on a container or VM (requires the VM.Snapshot privilege)."""
+        snapname = (name or "").strip()
+        if not SNAPSHOT_NAME_RE.fullmatch(snapname):
+            raise ValueError(
+                "Nom de snapshot invalide : 2 à 40 caractères, commence par une lettre, "
+                "lettres, chiffres, « - » et « _ » uniquement."
+            )
+        target = self._resolve_target_node(node)
+        payload: dict[str, Any] = {"snapname": snapname}
+        if description.strip():
+            payload["description"] = description.strip()[:500]
+        if vm_type == "qemu" and vmstate:
+            payload["vmstate"] = 1
+        resp = await self._http.post(
+            f"{self._base_url(target)}/{vm_type}/{vmid}/snapshot",
+            headers=self._headers(),
+            data=payload,
+        )
+        if resp.status_code == 403:
+            raise RuntimeError(
+                "Le token Proxmox n'a pas le privilège VM.Snapshot. Relancez install.sh "
+                "ou ajoutez VM.Snapshot au rôle PanelRole."
+            )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Erreur Proxmox ({resp.status_code}) : {resp.text[:300]}")
+        return {
+            "ok": True,
+            "node": target,
+            "vmid": vmid,
+            "type": vm_type,
+            "snapshot": snapname,
+            "upid": self._extract_data(resp, default=""),
+        }
+
+    async def rollback_snapshot(
+        self,
+        vm_type: Literal["lxc", "qemu"],
+        vmid: int,
+        name: str,
+        *,
+        node: str | None = None,
+    ) -> dict[str, Any]:
+        """Roll a container or VM back to a snapshot (requires VM.Snapshot.Rollback)."""
+        settings = get_settings()
+        snapname = (name or "").strip()
+        if not SNAPSHOT_NAME_RE.fullmatch(snapname):
+            raise ValueError("Nom de snapshot invalide.")
+        if vmid == settings.panel_self_vmid:
+            raise ValueError(
+                f"Protection activée : impossible de restaurer le conteneur du panel ({vmid}) depuis le panel."
+            )
+        target = self._resolve_target_node(node)
+        resp = await self._http.post(
+            f"{self._base_url(target)}/{vm_type}/{vmid}/snapshot/{quote(snapname, safe='')}/rollback",
+            headers=self._headers(),
+        )
+        if resp.status_code == 403:
+            raise RuntimeError(
+                "Le token Proxmox n'a pas le privilège VM.Snapshot.Rollback. Relancez install.sh "
+                "ou ajoutez-le au rôle PanelRole."
+            )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Erreur Proxmox ({resp.status_code}) : {resp.text[:300]}")
+        return {
+            "ok": True,
+            "node": target,
+            "vmid": vmid,
+            "type": vm_type,
+            "snapshot": snapname,
+            "upid": self._extract_data(resp, default=""),
+        }

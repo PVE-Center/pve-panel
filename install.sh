@@ -616,9 +616,9 @@ ensure_debian12_template() {
 create_pve_api_token() {
   log_info "Configuration du rôle Proxmox PanelRole et du token root@pam!pve-panel..." >&2
   if pveum role list 2>/dev/null | grep -qw "PanelRole"; then
-    pveum role modify PanelRole -privs "Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt" >/dev/null
+    pveum role modify PanelRole -privs "Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback" >/dev/null
   else
-    pveum role add PanelRole -privs "Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt" >/dev/null
+    pveum role add PanelRole -privs "Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback" >/dev/null
   fi
 
   local create_token="yes"
