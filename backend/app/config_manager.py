@@ -584,6 +584,37 @@ class ConfigManager:
         svc_m = svc_p.stat().st_mtime if svc_p.is_file() else None
         return (env_m, svc_m)
 
+    @property
+    def server_id_path(self) -> Path:
+        """Fichier qui conserve l'identifiant du serveur, à côté de state.db (volume persistant)."""
+        return self.state_db_path.parent / "server_id"
+
+    def _stable_server_id(self, env_lookup: Mapping[str, str]) -> str:
+        """Identifiant stable entre redémarrages quand config.yaml n'en fixe pas (mode .env/services.yaml).
+
+        Ordre : variable SERVER_ID, puis fichier `server_id` du dossier de config, sinon un nouvel
+        UUID écrit dans ce fichier. Les clients (Bonjour, appairage Apple TV) s'en servent pour
+        reconnaître le serveur : il ne doit pas changer à chaque démarrage.
+        """
+        from_env = str(env_lookup.get("SERVER_ID") or "").strip()
+        if from_env:
+            return from_env
+        path = self.server_id_path
+        try:
+            stored = path.read_text(encoding="utf-8").strip()
+            if re.fullmatch(r"[A-Za-z0-9._-]{8,64}", stored):
+                return stored
+        except OSError:
+            pass
+        new_id = str(uuid4())
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_text_safe(path, new_id + "\n", new_file_mode=0o600)
+        except OSError:
+            # Dossier en lecture seule : l'identifiant reste stable pour ce processus seulement.
+            pass
+        return new_id
+
     def _synthesize_from_legacy(self, env_lookup: Mapping[str, str]) -> tuple[AppConfig, dict[str, Any]]:
         """Build an in-memory AppConfig from .env/os.environ + services.yaml without writing config.yaml."""
         services_path = resolve_services_yaml_path(
@@ -601,7 +632,7 @@ class ConfigManager:
         raw_dict: dict[str, Any] = {
             "version": 1,
             "server": {
-                "id": str(uuid4()),
+                "id": self._stable_server_id(env_lookup),
                 "name": env_lookup.get("SERVER_NAME", "PVE Command Center") or "PVE Command Center",
                 "listen_host": env_lookup.get("LISTEN_HOST", "0.0.0.0") or "0.0.0.0",
                 "listen_port": _parse_int(env_lookup.get("LISTEN_PORT"), 8000),
@@ -692,6 +723,12 @@ class ConfigManager:
                     raise ValueError(f"{cfg_path} must contain a YAML mapping at root.")
                 unresolved: list[str] = []
                 resolved_dict = interpolate_env_vars(parsed, env_lookup, unresolved)
+                server_section = resolved_dict.get("server")
+                if not isinstance(server_section, dict):
+                    server_section = {}
+                    resolved_dict["server"] = server_section
+                if not str(server_section.get("id") or "").strip():
+                    server_section["id"] = self._stable_server_id(env_lookup)
                 config = AppConfig.model_validate(resolved_dict)
                 self._raw_template = parsed
                 self._raw_yaml_cache = raw_text
