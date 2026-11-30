@@ -70,10 +70,19 @@ def _validate_compose_dir(compose_dir: str) -> str:
     return cleaned
 
 
+_LEADING_VERSION_RE = re.compile(r"^\s*[vV]?(\d+(?:\.\d+){0,3})")
+
+
 def _parse_version_tuple(raw: str) -> tuple[int, ...]:
-    cleaned = (raw or "").strip().lstrip("vV")
-    nums = [int(part) for part in re.findall(r"\d+", cleaned)[:4]]
-    return tuple(nums)
+    """Numeric parts of the leading version only: "1.0.0 (5bc90cd)" -> (1, 0, 0).
+
+    Reading every digit would turn a commit hash into extra version parts
+    ("5bc90cd" -> 5, 90) and report a newer version that does not exist.
+    """
+    match = _LEADING_VERSION_RE.match(raw or "")
+    if not match:
+        return ()
+    return tuple(int(part) for part in match.group(1).split("."))
 
 
 def _is_newer_version(current: str, latest: str) -> bool:
