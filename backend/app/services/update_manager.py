@@ -1,4 +1,4 @@
-"""Centralized Update Manager for PVE Command Center, Proxmox nodes, LXC/QEMU guests & Docker Compose stacks."""
+"""Centralized Update Manager for PVE Center, Proxmox nodes, LXC/QEMU guests & Docker Compose stacks."""
 
 from __future__ import annotations
 
@@ -567,7 +567,7 @@ class UpdateManager:
 
         new_targets: list[dict[str, Any]] = []
 
-        # 1. PVE Command Center (server + clients)
+        # 1. PVE Center (server + clients)
         panel_meta = gh_info.get("pve-panel", {})
         panel_latest = str(panel_meta.get("tag") or self._app_version)
         panel_update_avail = _is_newer_version(self._app_version, panel_latest)
@@ -577,7 +577,7 @@ class UpdateManager:
                 "id": "panel:server",
                 "category": "pve_center",
                 "kind": "panel_server",
-                "name": "Serveur PVE Command Center",
+                "name": "Serveur PVE Center",
                 "subtitle": f"Repo {cfg.updates.panel_repo_dir} • conteneur LXC #{cfg.proxmox.panel_self_vmid}",
                 "node": cfg.proxmox.default_node,
                 "vmid": cfg.proxmox.panel_self_vmid,

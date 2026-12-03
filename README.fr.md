@@ -2,20 +2,20 @@
 
 [English](README.md) | [Français](README.fr.md)
 
-  <img src="frontend/public/icon-192.png" width="112" height="112" alt="Logo PVE Command Center" />
-  <h1>PVE Command Center (<code>pve-panel</code>)</h1>
+  <img src="frontend/public/icon-192.png" width="112" height="112" alt="Logo PVE Center" />
+  <h1>PVE Center — Server (<code>pve-panel</code>)</h1>
   <p>
     <strong>Cockpit temps réel pour Proxmox VE, stockage SMART/MergerFS, services homelab et alertes multi-canaux.</strong><br />
-    Backend FastAPI déclaratif &nbsp;•&nbsp; Interface Web React 19 Liquid Glass intégrée &nbsp;•&nbsp; Docker &amp; Installateur Proxmox LXC
+    Backend FastAPI déclaratif &nbsp;•&nbsp; Interface Web React 19 intégrée &nbsp;•&nbsp; Docker &amp; Installateur Proxmox LXC
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.12-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI Python 3.12" />
-    <img src="https://img.shields.io/badge/Frontend-React%2019%20%7C%20TypeScript-3178C6?style=flat-square&logo=react&logoColor=white" alt="React 19 TypeScript" />
-    <img src="https://img.shields.io/badge/Docker-Multi--Stage%20Build-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-    <img src="https://img.shields.io/badge/Discovery-Bonjour%20mDNS%20%2B%20QR-0EA5E9?style=flat-square" alt="Bonjour mDNS" />
-    <img src="https://img.shields.io/badge/Auth-Tailscale%20SSO%20%2B%20Bearer-6366F1?style=flat-square" alt="DualAuth" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="Licence MIT" /></a>
+    <img src="https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.12-3B76FF?style=flat-square&labelColor=0B0E14&logo=fastapi&logoColor=white" alt="FastAPI Python 3.12" />
+    <img src="https://img.shields.io/badge/Frontend-React%2019%20%7C%20TypeScript-3B76FF?style=flat-square&labelColor=0B0E14&logo=react&logoColor=white" alt="React 19 TypeScript" />
+    <img src="https://img.shields.io/badge/Docker-Multi--Stage%20Build-3B76FF?style=flat-square&labelColor=0B0E14&logo=docker&logoColor=white" alt="Docker" />
+    <img src="https://img.shields.io/badge/Discovery-Bonjour%20mDNS%20%2B%20QR-3B76FF?style=flat-square&labelColor=0B0E14" alt="Bonjour mDNS" />
+    <img src="https://img.shields.io/badge/Auth-Tailscale%20SSO%20%2B%20Bearer-3B76FF?style=flat-square&labelColor=0B0E14" alt="DualAuth" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3B76FF?style=flat-square&labelColor=0B0E14" alt="Licence MIT" /></a>
   </p>
 
   <p>
@@ -162,7 +162,7 @@ Les clients natifs compagnons se connectent directement à `pve-panel` via Tails
 
 ## 🌐 Dépôts compagnons
 
-L'écosystème PVE Command Center est structuré en quatre dépôts dédiés sous l'organisation [`PVE-Center`](https://github.com/PVE-Center) :
+L'écosystème PVE Center est structuré en quatre dépôts dédiés sous l'organisation [`PVE-Center`](https://github.com/PVE-Center) :
 
 | Dépôt | Rôle | Technologies |
 |---|---|---|

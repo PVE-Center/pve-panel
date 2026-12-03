@@ -302,7 +302,7 @@ interface AuthLoginModalProps {
 
 export function AuthLoginModal({
   open,
-  serverName = 'PVE Command Center',
+  serverName = 'PVE Center',
   pinConfigured = true,
   onAuthenticated,
   onOpenServerConfig,

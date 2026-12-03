@@ -1058,7 +1058,7 @@ export function App() {
 
       <AuthLoginModal
         open={authModalOpen}
-        serverName={onboardingStatus?.server_name || 'PVE Command Center'}
+        serverName={onboardingStatus?.server_name || 'PVE Center'}
         pinConfigured={onboardingStatus?.pin_configured ?? true}
         onAuthenticated={() => {
           setAuthModalOpen(false);

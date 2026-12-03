@@ -1,1 +1,1 @@
-"""Backend package for PVE Command Center."""
+"""Backend package for PVE Center."""

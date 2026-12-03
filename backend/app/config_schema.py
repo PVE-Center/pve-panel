@@ -1,4 +1,4 @@
-"""Declarative Pydantic v2 schema and semantic validators for PVE Command Center config.yaml."""
+"""Declarative Pydantic v2 schema and semantic validators for PVE Center config.yaml."""
 
 from __future__ import annotations
 
@@ -57,12 +57,12 @@ class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: str = Field(default_factory=lambda: str(uuid4()))
-    name: str = "PVE Command Center"
+    name: str = "PVE Center"
     listen_host: str = "0.0.0.0"
     listen_port: int = Field(default=8000, ge=1, le=65535)
     public_url: str = ""
     mdns_enabled: bool = True
-    mdns_service_name: str = "PVE Command Center"
+    mdns_service_name: str = "PVE Center"
     mdns_service_type: str = "_pvecenter._tcp.local."
     refresh_interval_seconds: int = Field(default=5, ge=1, le=3600)
 
@@ -541,7 +541,7 @@ class UpdatesConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    """Complete declarative configuration model for PVE Command Center."""
+    """Complete declarative configuration model for PVE Center."""
 
     model_config = ConfigDict(extra="ignore")
 

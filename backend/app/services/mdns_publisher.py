@@ -73,7 +73,7 @@ def normalize_service_type(service_type: str | None) -> str:
     return raw
 
 
-def normalize_instance_name(raw_name: str | None, fallback: str = "PVE Command Center") -> str:
+def normalize_instance_name(raw_name: str | None, fallback: str = "PVE Center") -> str:
     """Sanitize a Bonjour instance label to avoid dot/control-character issues."""
     cleaned = re.sub(r"[\x00-\x1f.]+", " ", (raw_name or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -81,7 +81,7 @@ def normalize_instance_name(raw_name: str | None, fallback: str = "PVE Command C
 
 
 def suggested_protocol_for_service_type(service_type: str) -> str:
-    """Map an mDNS service type to a suggested PVE Command Center connector protocol."""
+    """Map an mDNS service type to a suggested PVE Center connector protocol."""
     norm = normalize_service_type(service_type).lower()
     return _PROTOCOL_BY_TYPE.get(norm, "tcp_port")
 
@@ -115,9 +115,9 @@ def extract_server_advertisement_spec(
     server = _cfg_get(app_config, "server", app_config) or {}
     enabled = bool(_cfg_get(server, "mdns_enabled", True))
     server_id = str(_cfg_get(server, "id", "pve-center") or "pve-center").strip()
-    name = str(_cfg_get(server, "name", "PVE Command Center") or "PVE Command Center").strip()
+    name = str(_cfg_get(server, "name", "PVE Center") or "PVE Center").strip()
     service_name = str(
-        _cfg_get(server, "mdns_service_name", "") or name or "PVE Command Center"
+        _cfg_get(server, "mdns_service_name", "") or name or "PVE Center"
     ).strip()
     service_type = normalize_service_type(
         str(_cfg_get(server, "mdns_service_type", "_pvecenter._tcp.local."))
@@ -129,7 +129,7 @@ def extract_server_advertisement_spec(
         "enabled": enabled,
         "server_id": server_id,
         "name": name,
-        "instance_name": normalize_instance_name(service_name, fallback=name or "PVE Command Center"),
+        "instance_name": normalize_instance_name(service_name, fallback=name or "PVE Center"),
         "service_type": service_type,
         "port": port,
         "https": https,
