@@ -83,6 +83,10 @@ Types supportés : `config_reloaded`, `service_status_changed`, `alert_triggered
 | `GET` | `/api/pve/nodes` | Auth | Liste les nœuds du cluster Proxmox VE avec `status`, `online`, `cpu_pct`, `mem_pct` et `uptime` |
 | `GET` | `/api/pve/overview` | Auth | Optionnel `?node=<nom> \| * \| all` : retourne `{online, selected_node, failover_active, cluster_nodes, node, counts, resources, external_storage}` |
 | `POST` | `/api/pve/{vm_type}/{vmid}/{action}` | Operator / Admin | Optionnel `?node=<nom>` ; `vm_type`: `lxc \| qemu` ; `action`: `start \| stop \| reboot \| shutdown` (`400` si `vmid == panel_self_vmid`) |
+| `GET` | `/api/pve/rrd` | Auth | `?node=<nom> \| * \| all` et `?timeframe=hour \| day \| week \| month \| year` : historique `{node, nodes, timeframe, points[{t, cpu_pct, mem_pct, mem_used_bytes, mem_total_bytes, netin_bps, netout_bps}]}` (moyenne CPU/RAM et somme réseau pour `*`) |
+| `GET` | `/api/pve/{vm_type}/{vmid}/detail` | Auth | Fiche invité : état, `config` (résumé `summary[{label, value, mono}]`, IP, montages, réseau), `rrd`, `snapshots`, `backups` (stockages `backup`), `tasks`, `console_url` (`?node=`, `?timeframe=`) |
+| `POST` | `/api/pve/{vm_type}/{vmid}/snapshots` | Operator / Admin | Corps `{name, description?, vmstate?}` ; nécessite le privilège Proxmox `VM.Snapshot` |
+| `POST` | `/api/pve/{vm_type}/{vmid}/snapshots/{name}/rollback` | Operator / Admin | Restaure un snapshot ; refusé (`400`) pour `panel_self_vmid` ; nécessite `VM.Snapshot.Rollback` |
 
 ---
 
@@ -104,6 +108,9 @@ Types supportés : `config_reloaded`, `service_status_changed`, `alert_triggered
 | `DELETE` | `/api/custom-services/{service_id}` | Auth | Supprime un service personnalisé de `config.yaml` |
 | `POST` | `/api/custom-services/{service_id}/test` | Auth | Test à blanc (`http_rest`, `tcp_port`, `icmp_ping`, `json_metrics`, `webhook_ingest`) |
 | `POST` | `/api/custom-services/{service_id}/webhook` | Jeton du service (si configuré) | Reçoit un heartbeat `{status?, message?, metrics?, ttl_seconds?}` (`Authorization: Bearer`, `auth_header_name`, `x-webhook-token`, `x-api-key` ou `?token=`) |
+
+
+Les services personnalisés et catégorisés acceptent `guest_vmid`, `guest_type` (`lxc` \| `qemu`) et `guest_node` pour lier un service à l’invité Proxmox qui l’héberge (`guest_vmid: null` ou `0` retire le lien).
 
 ---
 

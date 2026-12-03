@@ -1,4 +1,4 @@
-"""Centralized Update Manager for PVE Command Center, Proxmox nodes, LXC/QEMU guests & Docker Compose stacks."""
+"""Centralized Update Manager for PVE Center, Proxmox nodes, LXC/QEMU guests & Docker Compose stacks."""
 
 from __future__ import annotations
 
@@ -70,10 +70,19 @@ def _validate_compose_dir(compose_dir: str) -> str:
     return cleaned
 
 
+_LEADING_VERSION_RE = re.compile(r"^\s*[vV]?(\d+(?:\.\d+){0,3})")
+
+
 def _parse_version_tuple(raw: str) -> tuple[int, ...]:
-    cleaned = (raw or "").strip().lstrip("vV")
-    nums = [int(part) for part in re.findall(r"\d+", cleaned)[:4]]
-    return tuple(nums)
+    """Numeric parts of the leading version only: "1.0.0 (5bc90cd)" -> (1, 0, 0).
+
+    Reading every digit would turn a commit hash into extra version parts
+    ("5bc90cd" -> 5, 90) and report a newer version that does not exist.
+    """
+    match = _LEADING_VERSION_RE.match(raw or "")
+    if not match:
+        return ()
+    return tuple(int(part) for part in match.group(1).split("."))
 
 
 def _is_newer_version(current: str, latest: str) -> bool:
@@ -558,7 +567,7 @@ class UpdateManager:
 
         new_targets: list[dict[str, Any]] = []
 
-        # 1. PVE Command Center (server + clients)
+        # 1. PVE Center (server + clients)
         panel_meta = gh_info.get("pve-panel", {})
         panel_latest = str(panel_meta.get("tag") or self._app_version)
         panel_update_avail = _is_newer_version(self._app_version, panel_latest)
@@ -568,7 +577,7 @@ class UpdateManager:
                 "id": "panel:server",
                 "category": "pve_center",
                 "kind": "panel_server",
-                "name": "Serveur PVE Command Center",
+                "name": "Serveur PVE Center",
                 "subtitle": f"Repo {cfg.updates.panel_repo_dir} • conteneur LXC #{cfg.proxmox.panel_self_vmid}",
                 "node": cfg.proxmox.default_node,
                 "vmid": cfg.proxmox.panel_self_vmid,

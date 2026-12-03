@@ -10,7 +10,7 @@
 
 - **Proxmox VE 8+** (if using Mode A LXC provisioning) or any **Debian/Ubuntu Linux host** with Docker support.
 - **Tailscale** account (recommended for zero-config HTTPS via `tailscale serve` and SSO headers) or LAN access with Bearer API tokens.
-- **Proxmox VE API Token**: `install.sh` Mode A creates this automatically; for manual setups, create a `PanelRole` with privileges `Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt` and token `root@pam!pve-panel` (with privilege separation enabled).
+- **Proxmox VE API Token**: `install.sh` Mode A creates this automatically; for manual setups, create a `PanelRole` with privileges `Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback` and token `root@pam!pve-panel` (with privilege separation enabled).
 
 ---
 
@@ -35,7 +35,7 @@ When executed directly on a Proxmox VE host (without `--in-container`), `install
    ```text
    lxc.mount.entry: /mnt host_mnt none rbind,ro,create=dir 0 0
    ```
-4. Configures Proxmox role `PanelRole` (`Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt`) and token `root@pam!pve-panel` with ACL on `/`.
+4. Configures Proxmox role `PanelRole` (`Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback`) and token `root@pam!pve-panel` with ACL on `/`.
 5. Copies the repository into `/opt/pve-panel` inside the LXC, creates `.env` (`0600`) with a generated 64-hex-char `SESSION_SECRET`, and invokes `install.sh --in-container` inside the LXC.
 
 ### Mode B — Existing Linux Server or LXC (`--in-container`)

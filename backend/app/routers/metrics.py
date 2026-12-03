@@ -22,7 +22,7 @@ def _escape_label(value: object) -> str:
 async def _render_prometheus_metrics(request: Request) -> str:
     """Render server, Proxmox node/guest, and custom-service health metrics in Prometheus text format."""
     lines: list[str] = [
-        "# HELP pve_center_up Whether the PVE Command Center API server is up.",
+        "# HELP pve_center_up Whether the PVE Center API server is up.",
         "# TYPE pve_center_up gauge",
         "pve_center_up 1",
     ]

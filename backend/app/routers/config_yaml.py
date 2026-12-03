@@ -34,7 +34,7 @@ class YamlPayload(BaseModel):
 class OnboardingInitPayload(BaseModel):
     """Initial onboarding payload generating config.yaml + first admin API token."""
 
-    server_name: str = "PVE Command Center"
+    server_name: str = "PVE Center"
     public_url: str = ""
     listen_host: str | None = None
     listen_port: int | None = Field(default=None, ge=1, le=65535)
@@ -346,7 +346,7 @@ async def init_onboarding(
 
     # Server
     server = dict(base_dict.get("server") or {})
-    server["name"] = payload.server_name.strip() or "PVE Command Center"
+    server["name"] = payload.server_name.strip() or "PVE Center"
     server["mdns_service_name"] = server["name"]
     server["public_url"] = payload.public_url.strip()
     server["mdns_enabled"] = payload.mdns_enabled

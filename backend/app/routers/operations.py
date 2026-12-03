@@ -12,14 +12,54 @@ from app.config import get_settings
 router = APIRouter(prefix="/api/ops", tags=["operations"])
 
 
-def _clean_slug_title(slug: str | None, media_type: str, tmdb_id: Any) -> str:
-    """Turn a Jellyseerr externalServiceSlug into a readable title with TMDB fallback."""
-    if slug:
-        cleaned = re.sub(r"-\d{4}$", "", slug).replace("-", " ").strip()
-        if cleaned:
-            return cleaned.title()
+def _slug_title(slug: str | None) -> str | None:
+    """Readable title from a Jellyseerr externalServiceSlug, or None when the slug is only an id."""
+    if not slug:
+        return None
+    cleaned = re.sub(r"-\d{4}$", "", str(slug)).replace("-", " ").strip()
+    # Some slugs are bare TMDB/TVDB ids ("114", "8844"): they are not titles.
+    if not cleaned or cleaned.isdigit():
+        return None
+    return cleaned.title()
+
+
+def _fallback_title(media_type: str, tmdb_id: Any) -> str:
     label = "Série" if media_type == "tv" else "Film"
     return f"{label} #{tmdb_id}" if tmdb_id else label
+
+
+def _clean_slug_title(slug: str | None, media_type: str, tmdb_id: Any) -> str:
+    """Turn a Jellyseerr externalServiceSlug into a readable title with TMDB fallback."""
+    return _slug_title(slug) or _fallback_title(media_type, tmdb_id)
+
+
+# Titles resolved through the Jellyseerr media endpoints, keyed by (media_type, tmdb_id).
+# A title never changes, so the cache only grows with the number of distinct requests.
+_SEERR_TITLE_CACHE: dict[tuple[str, int], str] = {}
+
+
+async def _resolve_seerr_title(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], media_type: str, tmdb_id: int
+) -> str | None:
+    """Ask Jellyseerr for the real title of a movie or series (the request list omits it)."""
+    key = (media_type, tmdb_id)
+    if key in _SEERR_TITLE_CACHE:
+        return _SEERR_TITLE_CACHE[key]
+    kind = "tv" if media_type == "tv" else "movie"
+    try:
+        resp = await client.get(
+            f"{base_url}/api/v1/{kind}/{tmdb_id}", headers=headers, timeout=4.0
+        )
+        if resp.status_code >= 400:
+            return None
+        data = resp.json()
+        title = str(data.get("name") or data.get("title") or data.get("originalName") or data.get("originalTitle") or "").strip()
+    except Exception:
+        return None
+    if title:
+        _SEERR_TITLE_CACHE[key] = title
+        return title
+    return None
 
 
 async def _qbit_request(
@@ -97,7 +137,8 @@ async def _fetch_seerr_requests(client: httpx.AsyncClient) -> list[dict[str, Any
     settings = get_settings()
     if not settings.jellyseerr_url or not settings.jellyseerr_api_key:
         return []
-    url = f"{settings.jellyseerr_url.rstrip('/')}/api/v1/request"
+    base_url = settings.jellyseerr_url.rstrip("/")
+    url = f"{base_url}/api/v1/request"
     headers = {"X-Api-Key": settings.jellyseerr_api_key}
     try:
         resp = await client.get(
@@ -105,15 +146,27 @@ async def _fetch_seerr_requests(client: httpx.AsyncClient) -> list[dict[str, Any
         )
         if resp.status_code >= 400:
             return []
-        results = resp.json().get("results", [])
+        results = [r for r in resp.json().get("results", []) if isinstance(r, dict)]
+
+        async def _title_for(req: dict[str, Any]) -> str:
+            media = req.get("media") or {}
+            media_type = str(req.get("type") or media.get("mediaType") or "movie")
+            tmdb_id = media.get("tmdbId")
+            from_slug = _slug_title(media.get("externalServiceSlug"))
+            if from_slug:
+                return from_slug
+            if isinstance(tmdb_id, int) and tmdb_id > 0:
+                resolved = await _resolve_seerr_title(client, base_url, headers, media_type, tmdb_id)
+                if resolved:
+                    return resolved
+            return _fallback_title(media_type, tmdb_id)
+
+        titles = await asyncio.gather(*(_title_for(req) for req in results))
         items = []
-        for req in results:
+        for req, title in zip(results, titles):
             media = req.get("media") or {}
             req_by = req.get("requestedBy") or {}
             media_type = str(req.get("type") or media.get("mediaType") or "movie")
-            title = _clean_slug_title(
-                media.get("externalServiceSlug"), media_type, media.get("tmdbId")
-            )
             items.append(
                 {
                     "id": int(req.get("id", 0)),

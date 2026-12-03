@@ -285,9 +285,9 @@ async def test_notification_channels(
 
     event = NotificationEvent(
         event="test",
-        title=payload.title or f"🔔 Test PVE Command Center ({cfg.server.name})",
+        title=payload.title or f"🔔 Test PVE Center ({cfg.server.name})",
         message=payload.message
-        or "Ceci est une notification de test envoyée depuis PVE Command Center.",
+        or "Ceci est une notification de test envoyée depuis PVE Center.",
         severity="info",
         service_id="pve-panel-test",
         service_name=cfg.server.name,

@@ -10,7 +10,7 @@
 
 - **Proxmox VE 8+** (pour la création automatique de LXC en Mode A) ou tout **hôte Linux Debian/Ubuntu** supportant Docker.
 - Un compte **Tailscale** (recommandé pour le HTTPS zéro-config via `tailscale serve` et les en-têtes SSO) ou un accès LAN avec jetons API Bearer.
-- **Token API Proxmox VE** : créé automatiquement par `install.sh` en Mode A ; en installation manuelle, créez un rôle `PanelRole` doté des privilèges `Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt` et un jeton `root@pam!pve-panel` (séparation des privilèges activée).
+- **Token API Proxmox VE** : créé automatiquement par `install.sh` en Mode A ; en installation manuelle, créez un rôle `PanelRole` doté des privilèges `Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback` et un jeton `root@pam!pve-panel` (séparation des privilèges activée).
 
 ---
 
@@ -35,7 +35,7 @@ Exécuté directement sur un nœud Proxmox VE (sans `--in-container`), `install.
    ```text
    lxc.mount.entry: /mnt host_mnt none rbind,ro,create=dir 0 0
    ```
-4. Crée ou met à jour le rôle `PanelRole` (`Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt`) et le token `root@pam!pve-panel` avec ACL sur `/`.
+4. Crée ou met à jour le rôle `PanelRole` (`Sys.Audit VM.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback`) et le token `root@pam!pve-panel` avec ACL sur `/`.
 5. Copie le dépôt dans `/opt/pve-panel` à l'intérieur du LXC, initialise `.env` (`0600`) avec un `SESSION_SECRET` aléatoire (64 caractères hexadécimaux), puis exécute `install.sh --in-container` dans le LXC.
 
 ### Mode B — Serveur Linux ou LXC existant (`--in-container`)

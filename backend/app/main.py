@@ -119,7 +119,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="PVE Command Center",
+    title="PVE Center",
     description="Panel d'administration privé sécurisé via Tailscale Serve et API tokens",
     version="1.0.0",
     docs_url=None,

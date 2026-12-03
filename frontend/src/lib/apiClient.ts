@@ -46,6 +46,7 @@ import type {
   WebhookChannelItem,
   WidgetsMap,
 } from '../types';
+import { handleDemoPveExtras } from './demoPveExtras';
 
 const STORAGE_SERVER_URL = 'pve_panel_server_url';
 const STORAGE_DEMO_MODE = 'pve_panel_demo_mode';
@@ -177,7 +178,7 @@ function createInitialDemoState(): DemoState {
 
   return {
     serverId: 'demo-server-001',
-    serverName: 'PVE Command Center (Démo)',
+    serverName: 'PVE Center (Démo)',
     publicUrl: 'https://panel.example.ts.net',
     mdnsEnabled: true,
     tailscaleSsoEnabled: true,
@@ -550,6 +551,9 @@ function createInitialDemoState(): DemoState {
           {
             id: 'jellyfin',
             name: 'Jellyfin',
+            guest_vmid: 102,
+            guest_type: 'lxc',
+            guest_node: '',
             description: 'Serveur multimédia 4K HDR & transcodage matériel',
             url: 'https://panel.example.ts.net',
             ping_url: 'http://192.168.1.26:8096/health',
@@ -898,7 +902,7 @@ function createInitialDemoState(): DemoState {
         id: 'panel:server',
         category: 'pve_center',
         kind: 'panel_server',
-        name: 'Serveur PVE Command Center',
+        name: 'Serveur PVE Center',
         subtitle: 'Repo /opt/pve-panel • conteneur LXC #116',
         node: 'pve-node-01',
         vmid: 116,
@@ -1403,6 +1407,22 @@ async function handleDemoRequest(apiPath: string, init?: RequestInit): Promise<R
     return jsonResponse(resp);
   }
 
+  const pveExtras = handleDemoPveExtras(path, method, url, init, {
+    resources: demoState.resources,
+    nodes: demoState.pveNodes.map((n) => ({
+      name: n.name,
+      online: n.online,
+      cpu_pct: n.summary.cpu_pct,
+      mem_used_bytes: n.summary.mem_used_bytes,
+      mem_total_bytes: n.summary.mem_total_bytes,
+    })),
+    defaultNode: demoState.setupEnv.pve_node || 'pve-node-01',
+    panelSelfVmid: demoState.setupEnv.panel_self_vmid,
+    tasks: demoState.pveTasks,
+    pveHost: demoState.setupEnv.pve_host,
+  });
+  if (pveExtras) return pveExtras;
+
   if (path === '/api/pve/nodes' && method === 'GET') {
     const nodes: ClusterNode[] = demoState.pveNodes.map((n) => ({
       name: n.name,
@@ -1777,6 +1797,13 @@ async function handleDemoRequest(apiPath: string, init?: RequestInit): Promise<R
           typeof body.widget === 'string'
             ? body.widget.trim() || undefined
             : currentSvc.widget,
+        ...('guest_vmid' in body
+          ? {
+              guest_vmid: typeof body.guest_vmid === 'number' ? body.guest_vmid : null,
+              guest_type: body.guest_vmid ? (body.guest_type === 'qemu' ? ('qemu' as const) : ('lxc' as const)) : null,
+              guest_node: body.guest_vmid && typeof body.guest_node === 'string' ? body.guest_node : '',
+            }
+          : {}),
       };
       const targetCatName =
         typeof body.category === 'string' && body.category.trim()
@@ -1865,6 +1892,9 @@ async function handleDemoRequest(apiPath: string, init?: RequestInit): Promise<R
         consecutive_failures: 2,
         cooldown_seconds: 300,
       },
+      guest_vmid: typeof body.guest_vmid === 'number' ? body.guest_vmid : null,
+      guest_type: body.guest_vmid ? (body.guest_type === 'qemu' ? 'qemu' : 'lxc') : null,
+      guest_node: body.guest_vmid && typeof body.guest_node === 'string' ? body.guest_node : '',
       is_custom: true,
       online: body.enabled !== false,
       status: body.enabled === false ? 'disabled' : 'up',
@@ -2027,6 +2057,11 @@ async function handleDemoRequest(apiPath: string, init?: RequestInit): Promise<R
       alert_policy:
         (body.alert_policy as CustomServiceItem['alert_policy']) || current.alert_policy,
     };
+    if ('guest_vmid' in body) {
+      updated.guest_vmid = typeof body.guest_vmid === 'number' ? body.guest_vmid : null;
+      updated.guest_type = updated.guest_vmid ? (body.guest_type === 'qemu' ? 'qemu' : 'lxc') : null;
+      updated.guest_node = updated.guest_vmid && typeof body.guest_node === 'string' ? body.guest_node : '';
+    }
     if (!updated.enabled) {
       updated.online = false;
       updated.status = 'disabled';
